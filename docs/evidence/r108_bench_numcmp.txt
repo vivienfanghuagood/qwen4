@@ -1,0 +1,20 @@
+run0: ct=256 dt=1.42s tok_s=180.9 win_ms=13.35 AL=2.415 svc=106
+run1: ct=256 dt=1.53s tok_s=167.3 win_ms=13.19 AL=2.207 svc=116
+run2: ct=256 dt=1.53s tok_s=167.4 win_ms=13.18 AL=2.207 svc=116
+run3: ct=256 dt=1.47s tok_s=174.3 win_ms=13.23 AL=2.306 svc=111
+run4: ct=256 dt=1.45s tok_s=176.7 win_ms=13.17 AL=2.327 svc=110
+MEDIAN tok_s=174.3 win_ms=13.19 AL=2.306
+=== NUMCMP ===
+  prompt 0: top1=0.8876 (158/178)  meanKL=0.0742  npos=178
+  prompt 1: top1=0.9097 (131/144)  meanKL=0.0857  npos=144
+  prompt 2: top1=0.9581 (183/191)  meanKL=0.0110  npos=191
+  prompt 3: top1=0.9123 (156/171)  meanKL=0.0669  npos=171
+  prompt 4: top1=0.9818 (162/165)  meanKL=0.0245  npos=165
+  prompt 5: top1=0.8834 (144/163)  meanKL=0.2083  npos=163
+--------------------------------------------------------
+top1_match = 0.9229  (gate >= 0.95)  FAIL
+mean_KL    = 0.0762  (gate <= 0.12)  PASS
+p95_KL     = 0.3354
+positions  = 1012 (top1) / 1012 (KL)
+GATE: FAIL
+DONE
