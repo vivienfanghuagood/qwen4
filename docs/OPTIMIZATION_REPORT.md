@@ -2,7 +2,7 @@
 
 > **状态**：R108（2026-12-25）— 当前最佳 **175.4 tok/s / 13.15 ms/win / AL 2.306**，numcmp **bitwise == 基线**（top1 0.9229 / KL 0.0762 / p95 0.3354，1012 位置全等）。
 > 目标：≥215 tok/s，精度与 Strata 相当。参考实现：Strata 237 tok/s / 11.8 ms / AL 2.44；tokenspeed 199–211 tok/s / 11.2–11.5 ms / AL 2.4–2.7（同卡实测）。
-> 代码包：[github 仓库](https://github.com/OWNER/qwen4-gfx1100-perf)（链接待仓库创建后补全 owner；本报告内所有相对链接在仓库内可直接跳转）。
+> 代码包：[github 仓库](https://github.com/vivienfanghuagood/qwen4)（https://github.com/vivienfanghuagood/qwen4，已推送；文内相对链接在 GitHub 上可直接跳转）。
 
 ---
 
