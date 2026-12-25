@@ -5,6 +5,11 @@ Qwen4-35B-A3B 在单卡 AMD gfx1100（RDNA3, 48GB）上的推理加速代码包�
 **当前最佳（R108, 2026-12-25）**：**175.4 tok/s / 13.15 ms/win / AL 2.306**，numcmp **bitwise == 基线**（top1 0.9229 / KL 0.0762 / p95 0.3354）。
 参考：Strata 237 tok/s / 11.8 ms；tokenspeed 199–211 tok/s / 11.2–11.5 ms（同卡）。目标 ≥215 tok/s。
 
+## 交付形态：plugin（迁移进行中）
+
+全部优化以**单一可安装 plugin** 交付：[plugin/](plugin/)（`pip install ./plugin`，经 sglang 原生 `sglang.srt.plugins` entry point + `HookRegistry` 注入，不改 sglang 源码）。
+转换进度、patch→hook 映射与验收计划见 [plugin/MIGRATION.md](plugin/MIGRATION.md)。当前生产实例仍为 patch 链形态（双轨，行为一致），Phase 3 一次 E2E 翻转到纯 plugin。
+
 ## 阅读顺序
 
 1. **[docs/OPTIMIZATION_REPORT.md](docs/OPTIMIZATION_REPORT.md)** — 完整优化报告（24 项有效优化详解 + 应用方法 + 技术细节 + 失败项 + 复现指南）。

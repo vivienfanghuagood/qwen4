@@ -1,0 +1,1 @@
+"""Hook modules: one per optimization group. Each exposes register(HookRegistry, HookType)."""

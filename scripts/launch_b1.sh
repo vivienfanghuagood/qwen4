@@ -1,6 +1,6 @@
 #!/bin/bash
-cd /workspace/qwen4-flydsl
-export PATH=/opt/venv/bin:$PATH
+cd "${TSW7_WORK:-/workspace/qwen4-flydsl}"
+export PATH=${VENV:-/opt/venv}/bin:$PATH
 # TSW7_DENSE_W8=0 (was 1): on LOCAL gfx1100 the tokenspeed w8_decode INT8 GEMV
 # kernel is SLOWER than the rocBLAS bf16 fallthrough for the dense q/o shapes
 # (standalone: w8_decode M=8 large 60-82us vs torch.mm 20us; server A/B

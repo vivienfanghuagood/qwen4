@@ -6,7 +6,8 @@ export HIP_VISIBLE_DEVICES=${GPU:-0}
 export PYTHONUNBUFFERED=1
 export SGLANG_USE_AITER_AR=false
 export SGLANG_ROPE_CACHE_FP32=1
-export PYTHONPATH=/workspace:${PYTHONPATH:-}
+# TSW7_KERNEL_ROOT: directory containing tokenspeed_kernel_amd/ (default: PVC /workspace)
+export PYTHONPATH="${TSW7_KERNEL_ROOT:-/workspace}:${PYTHONPATH:-}"
 export TS_BF16_GEMV=${TS_BF16_GEMV:-1}
 export TSW7_MOE_SH=${TSW7_MOE_SH:-1}
 # [TSW7-DCONF] R103 confidence truncation (tokenspeed TSW7_DCONF port). Draft
@@ -88,12 +89,14 @@ export AQLP_VERBOSE=${AQLP_VERBOSE:-1}
 # rocminfo probe sglang runs for GPU mem capacity) tries to load the tool libs and FATAL-aborts
 # if it can't resolve librocprofiler-sdk.so. torch bundles it; expose via LD_LIBRARY_PATH so
 # rocminfo/rocm-smi/etc. resolve it instead of aborting (verified: rocminfo exit 0, 377 lines).
-export LD_LIBRARY_PATH=/opt/venv/lib/python3.12/site-packages/torch/lib:${LD_LIBRARY_PATH:-}
+VENV=${VENV:-/opt/venv}
+SP=$($VENV/bin/python -c 'import site; print(site.getsitepackages()[0])' 2>/dev/null)
+export LD_LIBRARY_PATH=${SP:-$VENV/lib/python3.12/site-packages}/torch/lib:${LD_LIBRARY_PATH:-}
 PORT=${PORT:-30000}
-MODEL=/root/qwen4-models/Qwen4-35B-A3B-Quark-MXFP4
-DRAFT=/workspace/dflash2-draft
+MODEL=${MODEL_DIR:-/root/qwen4-models/Qwen4-35B-A3B-Quark-MXFP4}
+DRAFT=${DRAFT_DIR:-/workspace/dflash2-draft}
 cd /root
-exec /opt/venv/bin/python -m sglang.launch_server \
+exec $VENV/bin/python -m sglang.launch_server \
   --model-path "$MODEL" \
   --trust-remote-code \
   --decode-attention-backend triton \

@@ -2,7 +2,7 @@
 # setup_instance.sh — one-click sglang-main + RDNA3/Qwen4 setup on an RCC instance.
 # Idempotent. Runs on the instance (bash /workspace/setup_instance.sh).
 set -uo pipefail
-SRC=/root/sglang-verified
+SRC=${SRC:-/root/sglang-verified}
 P=/workspace
 log(){ echo "[setup $(date +%H:%M:%S)] $*"; }
 

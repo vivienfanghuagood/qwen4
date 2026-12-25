@@ -1,0 +1,17 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "tsw7-gfx1100"
+version = "0.1.0"
+description = "Qwen4-35B-A3B gfx1100 inference optimization plugin for sglang (25 optimizations, R108 state)"
+requires-python = ">=3.12"
+# torch / triton are provided by the ROCm environment (torch 2.14.1+rocm7.2, triton 3.9.0).
+dependencies = []
+
+[project.entry_points."sglang.srt.plugins"]
+tsw7_gfx1100 = "tsw7_gfx1100.plugin:register"
+
+[tool.setuptools.packages.find]
+where = ["src"]
