@@ -8,7 +8,7 @@
 
 ## 0. 执行摘要
 
-**一句话**：在单张 AMD gfx1100（RDNA3, 48GB）上，用 sglang main + Quark MXFP4 权重 + DFlash2 投机解码，通过 **25 项已落地优化**（MoE/GEMM/HC/冷代码/注意力/路由器/host-gap/投机配置八类）把每窗口耗时从 B0 基线 **62.8 ms 压到 13.15 ms（4.8×）**，吞吐从 38.6 提到 **175.4 tok/s**，且最终状态数值 **bitwise 不变**（numcmp 1012 位置全等）。
+**一句话**：在单张 AMD gfx1100（RDNA3, 48GB）上，用 sglang main + Quark MXFP4 权重 + DFlash2 投机解码，通过 **24 项已落地优化**（MoE/GEMM/HC/冷代码/注意力/路由器/host-gap/投机配置八类）把每窗口耗时从 B0 基线 **62.8 ms 压到 13.15 ms（4.8×）**，吞吐从 38.6 提到 **175.4 tok/s**，且最终状态数值 **bitwise 不变**（numcmp 1012 位置全等）。
 
 ### 0.1 全部有效优化一览
 
@@ -176,7 +176,9 @@ sglang 原生 Quark MXFP4 在 gfx1100 走 **W4A16 反量化慢路径**（每层�
 - **R103 E2E 回归**：width-8 + DCONF 0.3 + MoE-only 截断 = 144 tok/s / 15.31 ms / AL 2.207，**劣于** width-4 基线 166 / 13.55 / 2.27。
 - **根因**（R103/R107）：固定 width-8 在**所有**类别（dense/hc3/gdn/qsa/elemwise）按 token 付成本，MoE-only 截断补不回，且 accept 截断砍 AL。tokenspeed 的收益（NOTES item 5，16.05→14.1）配的是 **MoE 截断 + QSA row skip（dconf_patch3）+ 自适应 per-window width**——三者均未移植。
 - **R107 裁定**：width-8 方向关闭（三轮均 < 基线；width-8 内在 AL 仅 ~2.42）。
-- 代码保留：[kernels/dconf_moe.py](../kernels/dconf_moe.py) + [scripts/b1_launch.sh](../scripts/b1_launch.sh) `TSW7_DCONF=0`（默认关，THR≤0 bit-identical）。**不要重启它，直到补上 QSA row skip + 自适应 width**。### 3.3 GEMM kernel 系列（lm_head / draft lm / fc / small-N / conv）
+- 代码保留：[kernels/dconf_moe.py](../kernels/dconf_moe.py) + [scripts/b1_launch.sh](../scripts/b1_launch.sh) `TSW7_DCONF=0`（默认关，THR≤0 bit-identical）。**不要重启它，直到补上 QSA row skip + 自适应 width**。
+
+### 3.3 GEMM kernel 系列（lm_head / draft lm / fc / small-N / conv）
 
 #### 3.3.1 W4A8 lm_head（67.5 → 73.8 tok/s）+ draft lm_head W4A8（win −1.1 ms）
 
@@ -263,7 +265,9 @@ sglang 原生 Quark MXFP4 在 gfx1100 走 **W4A16 反量化慢路径**（每层�
 2. **rocminfo abort（SIGABRT exit 134）**：设 `ROCP_TOOL_LIBRARIES` 后**所有加载 rocprofiler-register 的 ROCm 工具**（含 sglang 显存探针 `rocminfo|grep`）尝试加载 tool libs → 解析不到 librocprofiler-sdk.so 崩溃。修复：`LD_LIBRARY_PATH` 加 torch bundled lib（含 rocprofiler_set_api_table）。且 pipeline 末位 awk 退出 0 会掩盖崩溃 → server 启动连崩 2 次才发现。
 3. **补丁顺序**：dlc 必须 **before** codewarm（共用锚点，codewarm 破坏 contiguous 性）。
 
-**正确性**：patch 本质 cache 优化（数值中性）；probe 17×23=391 ✓ / Paris ✓ / greedy 确定性 identical / AL 稳定。aqlpatch 运行时改包风险高 → 重点验（最小测试 axpy selfinv：patched 5 / marked 1 / unmarked 1574 证机制）。### 3.6 注意力系列（QSA / KV fp4）
+**正确性**：patch 本质 cache 优化（数值中性）；probe 17×23=391 ✓ / Paris ✓ / greedy 确定性 identical / AL 稳定。aqlpatch 运行时改包风险高 → 重点验（最小测试 axpy selfinv：patched 5 / marked 1 / unmarked 1574 证机制）。
+
+### 3.6 注意力系列（QSA / KV fp4）
 
 #### 3.6.1 QSA stream-topk（R86：112.7 → 121.3 tok/s）
 

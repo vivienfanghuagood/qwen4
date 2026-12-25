@@ -7,7 +7,7 @@ Qwen4-35B-A3B 在单卡 AMD gfx1100（RDNA3, 48GB）上的推理加速代码包�
 
 ## 阅读顺序
 
-1. **[docs/OPTIMIZATION_REPORT.md](docs/OPTIMIZATION_REPORT.md)** — 完整优化报告（25 项有效优化详解 + 应用方法 + 技术细节 + 失败项 + 复现指南）。
+1. **[docs/OPTIMIZATION_REPORT.md](docs/OPTIMIZATION_REPORT.md)** — 完整优化报告（24 项有效优化详解 + 应用方法 + 技术细节 + 失败项 + 复现指南）。
 2. **[docs/MILESTONES.md](docs/MILESTONES.md)** — 逐轮历史摘要。
 3. 代码：[patches/](patches/)（19 个 sglang 补丁 + triton compiler 补丁 + aqlpatch）、[kernels/](kernels/)、[loader/](loader/)、[scripts/](scripts/)（restore/bench/微基准）。
 
