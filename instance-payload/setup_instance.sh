@@ -6,10 +6,17 @@ SRC=/root/sglang-verified
 P=/workspace
 log(){ echo "[setup $(date +%H:%M:%S)] $*"; }
 
-# 1. extract sglang main from the persistent PVC tarball
+# 1. extract sglang main (tarball: repo deps/ > PVC snapshot > legacy /workspace)
 log "extract sglang main -> $SRC"
+SD=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+TGZ=""
+for c in "$SD/deps/sglang-main.tar.gz" "$P/qwen4-flydsl/sglang-work/sglang-main.tar.gz" "$P/sglang-main.tar.gz"; do
+  [ -f "$c" ] && { TGZ="$c"; break; }
+done
+[ -n "$TGZ" ] || { log "FATAL: sglang-main.tar.gz not found"; exit 1; }
+log "tarball: $TGZ"
 rm -rf "$SRC"; mkdir -p "$SRC"
-tar xzf "$P/sglang-main.tar.gz" -C "$SRC" --strip-components=1
+tar xzf "$TGZ" -C "$SRC" --strip-components=1
 test -f "$SRC/python/sglang/srt/models/qwen4_exp.py" || { log "FATAL: qwen4_exp.py missing"; exit 1; }
 
 # 2. remove image sglang (avoid module shadowing; backup kept at /root/sglang-image-backup)

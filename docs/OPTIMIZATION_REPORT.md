@@ -8,48 +8,52 @@
 
 ## 0. 执行摘要
 
-**一句话**：在单张 AMD gfx1100（RDNA3, 48GB）上，用 sglang main + Quark MXFP4 权重 + DFlash2 投机解码，通过 **24 项已落地优化**（MoE/GEMM/HC/冷代码/注意力/路由器/host-gap/投机配置八类）把每窗口耗时从 B0 基线 **62.8 ms 压到 13.15 ms（4.8×）**，吞吐从 38.6 提到 **175.4 tok/s**，且最终状态数值 **bitwise 不变**（numcmp 1012 位置全等）。
+**一句话**：在单张 AMD gfx1100（RDNA3, 48GB）上，用 sglang main + Quark MXFP4 权重 + DFlash2 投机解码，通过 **24 项已落地优化**（MoE/GEMM/HC/冷代码/注意力/路由器/host-gap/投机配置八类）把每窗口耗时从 B0 基线 **62.8 ms 压到 13.15 ms（4.8×，bench_std 口径）**，吞吐从 38.6 提到 **175.4 tok/s**（bench_std，AL 2.306），且最终状态数值 **bitwise 不变**（numcmp 1012 位置全等）。
 
 ### 0.1 全部有效优化一览
 
-| # | 优化项 | 机制一句话 | 实测收益 | 状态 / 开关 | 代码 |
+| # | 优化项 | 机制一句话 | 实测收益（单位标签见下注） | 状态 / 开关 | 代码 |
 |---|--------|-----------|---------|------------|------|
-| 1 | gfx1100 bring-up + fused Triton MoE + CUDA graph + DFlash2 接线 | 修复乱码根因，跑通投机解码 | 8.3 → 30 tok/s | 已落地 | [instance-payload/](../instance-payload/) |
-| 2 | **B1 MoE `mxfp4_decode_sh`** | Quark MXFP4 权重直喂 tokenspeed 融合 MoE kernel（含 shared-expert 双计修复） | 39 → 60.8 tok/s | `TSW7_MOE_SH=1` | [loader/b1_loader.py](../loader/b1_loader.py) [kernels/b1_conv.py](../kernels/b1_conv.py) |
-| 3 | B2a `bf16m_decode` | 小 GEMV bf16 kernel（gfx1100 跑通） | 链条内 | `TS_BF16_GEMV=1`（禁用 −20%） | [patches/base/](../patches/base/) |
-| 4 | **B2b dense verify GEMM → w4a8_decode** | M∈[2,16] dense 走 W4A8 WMMA 融合版 | 28.9 → 26.5 ms（+5.5%） | `TSW7_DENSE_W4=1` | [patches/base/unquant_B2b_w4a8_backup.py](../patches/base/unquant_B2b_w4a8_backup.py) |
-| 5 | W4A8 lm_head | verify 端 lm_head W4A8 | 67.5 → 73.8 tok/s | `TSW7_LM_W4=1` | [patches/b3/b3_patch_lm_w4.py](../patches/b3/b3_patch_lm_w4.py) |
-| 6 | draft lm_head W4A8 | draft 端 lm_head W4A8 | win −1.1 ms | `TSW7_DRAFT_LM_W4=1` | [patches/b3/b3_patch_draft_lm_w4.py](../patches/b3/b3_patch_draft_lm_w4.py) |
-| 7 | hc_mix W8A8（mix-only 映射） | HC mix GEMM INT8 化 | 73.8 → 76.7 tok/s | `TSW7_HC_MIX_W8=1` | [patches/b3/b3_patch_hc_mix_w8.py](../patches/b3/b3_patch_hc_mix_w8.py) |
-| 8 | MOE_SWAP | MoE 权重布局交换 | 略正 | `TSW7_MOE_SWAP=1` | [patches/base/b1_patch_b2a.py](../patches/base/b1_patch_b2a.py) |
-| 9 | **SELFINV + CODEWARM + DLC**（triton compiler 补丁） | kernel 自失效缓存 + 代码预取 + weights-only DLC | 86.7 → 93.2 tok/s（**+7.5%**） | 默认开（`TSW7_SELFINV/CODEWARM/DLC`） | [patches/triton/](../patches/triton/) |
-| 10 | **aqlpatch mode 3**（rocprofiler-sdk tool） | 对 SELFINV kernel 去掉 CP AQL acquire | 93.2 → 95.6 tok/s（+2.4%） | `AQLP_MODE=3` | [patches/triton/aqlpatch.cpp](../patches/triton/aqlpatch.cpp) |
-| 11 | **HC3 fused HC** | 融合 hyperconnection（W8 int8+fp16 g32 scales，单 kernel/层） | 95.6 → **112.7 tok/s**（−4.57 ms，**+18.1%**） | `TSW7_HC3=1` | [patches/b3/b3_patch_hc3_integration_apply.py](../patches/b3/b3_patch_hc3_integration_apply.py) |
-| 12 | QSA stream-topk | torch-ref fallback → tokenspeed 融合 stream kernel | 112.7 → 121.3 tok/s | 默认开 | [patches/b3/b3_patch_qsa_stream_apply.py](../patches/b3/b3_patch_qsa_stream_apply.py) [kernels/b3_qsa_stream_kernel.py](../kernels/b3_qsa_stream_kernel.py) |
-| 13 | KV fp4 fake-quant 融合 | [block×2] KV fp4 量化走融合 triton kernel | 121.3 → 126.8 tok/s | 默认开 | [patches/b3/b3_patch_kvfp4_fuse_apply.py](../patches/b3/b3_patch_kvfp4_fuse_apply.py) |
-| 14 | **MoE router 单 launch triton softmax-topk** + gate bf16m | 28.5 → 3.7 µs/层，ids 全等 | 126.8 → 130.6 tok/s | `TSW7_TOPK_TRITON/ROUTE_GATE=1` | [patches/b3/b3_patch_route_apply.py](../patches/b3/b3_patch_route_apply.py) |
-| 15 | GDN in_proj_ba → bf16m | 小 N GEMV 走 bf16m | 130.6 → 137.3 tok/s | `TSW7_GDN_BA_FAST=1` | [patches/b3/b3_patch_gdn_ba_fuse_apply.py](../patches/b3/b3_patch_gdn_ba_fuse_apply.py) |
-| 16 | fc W4A8 | fc 层 W4A8 | win −0.14 ms | `TSW7_FC_W4=1` | [patches/b3/b3_patch_fc_w4_apply.py](../patches/b3/b3_patch_fc_w4_apply.py) |
-| 17 | **small-N W8A8**（N<1024 被排除的 dense） | QSA index_qk [640,2048]、draft conv-proj/k+v [512,2048] | win −0.43 ms | `TSW7_SMALLN_W8A8=1` | [patches/b3/b3_patch_smalln_w8a8_apply.py](../patches/b3/b3_patch_smalln_w8a8_apply.py) |
-| 18 | conv1d BLOCK_N 256→64 | 独立 kernel bitwise 全等，图内 −0.02–0.1 ms | sub-noise+ | `TSW7_CONV_BC=64` | [patches/b3/b3_patch_conv_bc_apply.py](../patches/b3/b3_patch_conv_bc_apply.py) |
-| 19 | DFLASH COMMIT_METADATA | ~15-op eager mamba-commit 分支 → 1 个融合 kernel | host −54 µs/win（96/96 bitwise） | `SGLANG_OPT_DFLASH_COMMIT_METADATA=1` | [scripts/microbench/b3_commit_meta_test.py](../scripts/microbench/b3_commit_meta_test.py) |
-| 20 | REUSE_STAGED_INPUTS | 复用 mamba-track indices + 跳过冗余 verify 输入 copy | host −30 µs/win | `SGLANG_OPT_SPEC_VERIFY_REUSE_STAGED_INPUTS=1` | [b1_launch.sh](../scripts/b1_launch.sh) |
-| 21 | int32 page-align 算术 | `_compute_compact_draft_seq_lens` 去 int64 转换 | win −0.05 ms（bitwise） | 已落地 | [patches/b3/](../patches/b3/) |
-| 22 | **禁用 w8_decode（DENSE_W8=0）** | 本地 rocBLAS bf16 比 tokenspeed INT8 GEMV 快 3× | **+12%**（64.8→72.5） | `TSW7_DENSE_W8=0` | [scripts/launch_b1.sh](../scripts/launch_b1.sh) |
-| 23 | **block_size=4** | AL(2.27) ≪ block_size(8) 时省 draft+verify 计算 | **+8%**（72.5→78.7，单峰峰值） | `--speculative-dflash-block-size 4` | [scripts/b1_launch.sh](../scripts/b1_launch.sh) |
-| 24 | **R108 draft RMSNorm Triton 融合** | 11 个/窗 eager norm 链（8–10 kernel/个）→ 1 kernel/个，**bitwise 全等** | 13.75 → **13.15 ms**（−4.4%，175.4 tok/s） | `TSW7_DRAFT_NORM_TRITON=1` | [patches/b4/b4_patch_draft_norm_triton.py](../patches/b4/b4_patch_draft_norm_triton.py) [kernels/rmsnorm_triton.py](../kernels/rmsnorm_triton.py) |
+| 1 | gfx1100 bring-up + fused Triton MoE + CUDA graph + DFlash2 接线 | 修复乱码根因，跑通投机解码 | `tok/s 8.3→30 [旧]` | 已落地 | [instance-payload/](../instance-payload/) |
+| 2 | **B1 MoE `mxfp4_decode_sh`** | Quark MXFP4 权重直喂 tokenspeed 融合 MoE kernel（含 shared-expert 双计修复） | `tok/s 39→60.8 [旧]` | `TSW7_MOE_SH=1` | [loader/b1_loader.py](../loader/b1_loader.py) [kernels/b1_conv.py](../kernels/b1_conv.py) |
+| 3 | B2a `bf16m_decode` | 小 GEMV bf16 kernel（gfx1100 跑通） | 无独立 E2E `[消融：禁用 bf16m 全局 −20% tok/s（std）]` | `TS_BF16_GEMV=1` | [patches/base/](../patches/base/) |
+| 4 | **B2b dense verify GEMM → w4a8_decode** | M∈[2,16] dense 走 W4A8 WMMA 融合版 | `win 28.9→26.5 ms（−8.3%）[std]` | `TSW7_DENSE_W4=1` | [patches/base/unquant_B2b_w4a8_backup.py](../patches/base/unquant_B2b_w4a8_backup.py) |
+| 5 | W4A8 lm_head | verify 端 lm_head W4A8 | `tok/s 67.5→73.8 [std]` | `TSW7_LM_W4=1` | [patches/b3/b3_patch_lm_w4.py](../patches/b3/b3_patch_lm_w4.py) |
+| 6 | draft lm_head W4A8 | draft 端 lm_head W4A8 | `win −1.1 ms [std]` | `TSW7_DRAFT_LM_W4=1` | [patches/b3/b3_patch_draft_lm_w4.py](../patches/b3/b3_patch_draft_lm_w4.py) |
+| 7 | hc_mix W8A8（mix-only 映射） | HC mix GEMM INT8 化 | `tok/s 73.8→76.7 [std]` | `TSW7_HC_MIX_W8=1` | [patches/b3/b3_patch_hc_mix_w8.py](../patches/b3/b3_patch_hc_mix_w8.py) |
+| 8 | MOE_SWAP | MoE 权重布局交换 | `禁用略慢：72.5 vs 68.4–71.3 tok/s [std A/B]` | `TSW7_MOE_SWAP=1` | [patches/base/b1_patch_b2a.py](../patches/base/b1_patch_b2a.py) |
+| 9 | **SELFINV + CODEWARM + DLC**（triton compiler 补丁） | kernel 自失效缓存 + 代码预取 + weights-only DLC | `tok/s 86.7→93.2（+7.5%）[std]` | 默认开（`TSW7_SELFINV/CODEWARM/DLC`） | [patches/triton/](../patches/triton/) |
+| 10 | **aqlpatch mode 3**（rocprofiler-sdk tool） | 对 SELFINV kernel 去掉 CP AQL acquire | `tok/s 93.2→95.6（+2.4%）[std]` | `AQLP_MODE=3` | [patches/triton/aqlpatch.cpp](../patches/triton/aqlpatch.cpp) |
+| 11 | **HC3 fused HC** | 融合 hyperconnection（W8 int8+fp16 g32 scales，单 kernel/层） | `tok/s 95.6→112.7（+17.9%）；win 24.8→20.28 ms（−18.2%）[std]` | `TSW7_HC3=1` | [patches/b3/b3_patch_hc3_integration_apply.py](../patches/b3/b3_patch_hc3_integration_apply.py) |
+| 12 | QSA stream-topk | torch-ref fallback → tokenspeed 融合 stream kernel | `tok/s 112.7→121.3 [std]` | 默认开 | [patches/b3/b3_patch_qsa_stream_apply.py](../patches/b3/b3_patch_qsa_stream_apply.py) [kernels/b3_qsa_stream_kernel.py](../kernels/b3_qsa_stream_kernel.py) |
+| 13 | KV fp4 fake-quant 融合 | [block×2] KV fp4 量化走融合 triton kernel | `tok/s 121.3→126.8 [std]` | 默认开 | [patches/b3/b3_patch_kvfp4_fuse_apply.py](../patches/b3/b3_patch_kvfp4_fuse_apply.py) |
+| 14 | **MoE router 单 launch triton softmax-topk** + gate bf16m | 28.5 → 3.7 µs/层，ids 全等 | `tok/s 126.8→130.6；router 28.5→3.7 µs/层 [std+微基准]` | `TSW7_TOPK_TRITON/ROUTE_GATE=1` | [patches/b3/b3_patch_route_apply.py](../patches/b3/b3_patch_route_apply.py) |
+| 15 | GDN in_proj_ba → bf16m | 小 N GEMV 走 bf16m | `tok/s 130.6→137.3 [std]` | `TSW7_GDN_BA_FAST=1` | [patches/b3/b3_patch_gdn_ba_fuse_apply.py](../patches/b3/b3_patch_gdn_ba_fuse_apply.py) |
+| 16 | fc W4A8 | fc 层 W4A8 | `win −0.14 ms [std]` | `TSW7_FC_W4=1` | [patches/b3/b3_patch_fc_w4_apply.py](../patches/b3/b3_patch_fc_w4_apply.py) |
+| 17 | **small-N W8A8**（N<1024 被排除的 dense） | QSA index_qk [640,2048]、draft conv-proj/k+v [512,2048] | `win −0.43 ms [std]` | `TSW7_SMALLN_W8A8=1` | [patches/b3/b3_patch_smalln_w8a8_apply.py](../patches/b3/b3_patch_smalln_w8a8_apply.py) |
+| 18 | conv1d BLOCK_N 256→64 | 独立 kernel bitwise 全等，图内 −0.02–0.1 ms | `win −0.02–0.1 ms（E2E 噪声带内）[std]` | `TSW7_CONV_BC=64` | [patches/b3/b3_patch_conv_bc_apply.py](../patches/b3/b3_patch_conv_bc_apply.py) |
+| 19 | DFLASH COMMIT_METADATA | ~15-op eager mamba-commit 分支 → 1 个融合 kernel | `host −54 µs/win（96/96 bitwise）[微基准]` | `SGLANG_OPT_DFLASH_COMMIT_METADATA=1` | [scripts/microbench/b3_commit_meta_test.py](../scripts/microbench/b3_commit_meta_test.py) |
+| 20 | REUSE_STAGED_INPUTS | 复用 mamba-track indices + 跳过冗余 verify 输入 copy | `host −30 µs/win [微基准]` | `SGLANG_OPT_SPEC_VERIFY_REUSE_STAGED_INPUTS=1` | [b1_launch.sh](../scripts/b1_launch.sh) |
+| 21 | int32 page-align 算术 | `_compute_compact_draft_seq_lens` 去 int64 转换 | `win −0.05 ms（bitwise）[std]` | 已落地 | [patches/b3/](../patches/b3/) |
+| 22 | **禁用 w8_decode（DENSE_W8=0）** | 本地 rocBLAS bf16 比 tokenspeed INT8 GEMV 快 3× | `tok/s 64.8→72.5（+11.9%）[std A/B]` | `TSW7_DENSE_W8=0` | [scripts/launch_b1.sh](../scripts/launch_b1.sh) |
+| 23 | **block_size=4** | AL(2.27) ≪ block_size(8) 时省 draft+verify 计算 | `tok/s 72.5→78.7（+8.6%，搜索单峰峰值）[std]` | `--speculative-dflash-block-size 4` | [scripts/b1_launch.sh](../scripts/b1_launch.sh) |
+| 24 | **R108 draft RMSNorm Triton 融合** | 11 个/窗 eager norm 链（8–10 kernel/个）→ 1 kernel/个，**bitwise 全等** | `win 13.75→13.15 ms（−4.4%）；175.4 tok/s，AL 2.306 [std 官方]` | `TSW7_DRAFT_NORM_TRITON=1` | [patches/b4/b4_patch_draft_norm_triton.py](../patches/b4/b4_patch_draft_norm_triton.py) [kernels/rmsnorm_triton.py](../kernels/rmsnorm_triton.py) |
 
-> **口径说明**：跨时期 tok/s 受 bench 口径影响（早期 1024-tok prose 单跑 → 现行 `bench_std.py` 5×256 取 median），**win_ms 是跨时期可比指标**；tok_s = AL / win_ms × 1000 恒成立。里程碑表（§2）中 137.3 与 175.4 属不同口径，不做直接对比。
+> **单位标签**（每个收益单元格必带其一，不允许裸百分比）：
+> - `[旧]` = 早期 1024-tok prose 单跑口径（R86 之前），与现行 bench 不可直接比；
+> - `[std]` = 现行 `bench_std.py` 5×256 取 median（官方口径）；`[std A/B]` = 同进程/同 GPU 交替对照；
+> - `[微基准]` = 独立 kernel/分支微基准（graph replay，真实 shape），非 E2E；
+> - `win` = 每窗口耗时 ms（**跨时期可比主指标**）；`tok/s = AL / win × 1000` 恒成立，但 **AL 逐轮波动（2.17–2.42）**，故 tok/s 与 win 的百分比在两轮之间不严格互换——单元格只写该轮实测口径。跨轮百分比不可连乘。
 
-### 0.2 性能演进主链（win_ms 可比口径）
+### 0.2 性能演进主链（win_ms 主指标；B1 之前为旧口径）
 
 ```
 B0 基线(W4A16 慢路径)  62.8 ms
-  → B1 MoE mxfp4_decode_sh        60.8 tok/s
-  → B2b w4a8 dense verify         26.5 ms   (+5.5%)
-  → SELFINV/CODEWARM/DLC          25.5 ms   (+7.5%)
-  → aqlpatch                      24.8 ms   (+2.4%)
-  → HC3 fused                     20.28 ms  (+18.1%)
+  → B1 MoE mxfp4_decode_sh        （旧口径 tok/s 39→60.8，win 未单测）
+  → B2b w4a8 dense verify         26.5 ms   (win −8.3%)
+  → SELFINV/CODEWARM/DLC          25.5 ms   (同轮 tok/s +7.5%)
+  → aqlpatch                      24.8 ms   (同轮 tok/s +2.4%)
+  → HC3 fused                     20.28 ms  (win −18.2%)
   → QSA/KVfp4/router/GDN-ba/fc/smallN/convBC/COMMIT/REUSE/align
                                   13.75 ms
   → R108 draft RMSNorm 融合       13.15 ms  (−4.4%, bitwise)
@@ -81,7 +85,9 @@ B0 基线(W4A16 慢路径)  62.8 ms
 
 每轮固定六步：① 维护差距表（每窗口 wall / GPU busy / 各类 kernel 耗时，逐项对照 tokenspeed）→ ② 只攻差距最大项 → ③ **先微基准**（graph replay、真实 shape、M=1/4/8、数值比对，同进程交替 A/B）→ ④ 赢了才重启 E2E（一次重启可合并多个已验证改动）→ ⑤ 固化（补丁脚本幂等、入 restore 链、env 默认开、=0 可回退）→ ⑥ 记录（MEMORY 新事实 + REPORT + 里程碑快照）。
 
-关键纪律：**归因按时间不按调用次数**；分项之和必须对上总数；连续三轮无进展则换方法；数值改动必须过 numcmp（bitwise 或近 bitwise）。---
+关键纪律：**归因按时间不按调用次数**；分项之和必须对上总数；连续三轮无进展则换方法；数值改动必须过 numcmp（bitwise 或近 bitwise）。
+
+---
 
 ## 2. 里程碑总览
 
@@ -91,7 +97,7 @@ B0 基线(W4A16 慢路径)  62.8 ms
 | 12-23 | bring-up | 官方 MTP 配置 + DFlash2 真相（Strata 对照确立） | — | ~30 | — | — |
 | 12-24 | B0 | 基线：W4A16 慢路径 | 62.8 | 38.6–39.2 | 2.46 | numcmp 基线 |
 | 12-24 | **B1** | MoE `mxfp4_decode_sh` 集成（转换链 + shared-expert 修复） | — | 60.8 | — | numcmp 90% / KL 0.084 |
-| 12-25 | B2a | `bf16m_decode` gfx1100 + try/except 修复 | — | （链条内） | — | 数值安全确认 |
+| 12-25 | B2a | `bf16m_decode` gfx1100 + try/except 修复 | — | —（消融见 §0.1 #3） | — | 数值安全确认 |
 | 12-25 | B2b | dense verify GEMM → `w4a8_decode` | 28.9→26.5 | 78.7→83.0 | 2.27→2.20 | GSM8K 88% |
 | 12-25 | flags | **DENSE_W8=0**（禁 w8_decode，硬件翻转） | 38.9→33.5 | 64.8→72.5 | 2.43 | AL 微降 |
 | 12-25 | flags | **block_size=4**（单峰峰值证明） | 33.5→28.9 | 72.5→78.7 | 2.27 | 5/5 sanity |
@@ -100,7 +106,7 @@ B0 基线(W4A16 慢路径)  62.8 ms
 | 12-25 | 移植链 | QSA stream / KVfp4 / router / GDN-ba / fc / smallN / convBC / COMMIT / REUSE / align | 20.28→**13.75** | →162.3 | 2.27–2.35 | bitwise 保持 |
 | 12-25 | **R108** | draft RMSNorm Triton 融合 | 13.75→**13.15** | 162.3→**175.4** | 2.306 | **bitwise == 基线** |
 
-> 完整逐轮流水见 [MEMORY.md 摘要](MILESTONES.md)（原始流水 3147 行在持久盘 `/workspace/qwen4-flydsl/MEMORY.md`）。
+> 完整逐轮流水见 [MILESTONES.md](MILESTONES.md)（原始流水 3147 行在持久盘 `/workspace/qwen4-flydsl/MEMORY.md`）。win_ms 为跨时期主指标；tok/s 随 AL 波动，对照以 AL 列为准。
 
 ---
 
